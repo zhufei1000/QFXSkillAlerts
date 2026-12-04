@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.247
+
+- Fix the missing Druid option in the World of Warcraft: Forever class dropdown. The alert editor now lists all nine classes.
+
 ## 1.0.246
 
 - Support World of Warcraft: Forever (1.60.1, interface 16001) and Retail in one package.

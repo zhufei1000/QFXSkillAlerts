@@ -19,6 +19,7 @@ local CONST = NS.Constants or {}
 local Utils = NS.Utils or {}
 
 local ALL_CLASSES_ID = CONST.ALL_CLASSES_ID or 0
+local MAX_KNOWN_CLASS_ID = 13
 local ALL_SPECS_ID = CONST.ALL_SPECS_ID or 0
 local ALL_RACES_ID = CONST.ALL_RACES_ID or 0
 local OBJECT_TYPE_SPELL = CONST.OBJECT_TYPE_SPELL or "spell"
@@ -335,15 +336,22 @@ function NS.OptionsState:GetClassOptionList(owner)
     }
     if type(GetNumClasses) == "function" and type(GetClassInfo) == "function" then
         local classCount = tonumber(GetNumClasses()) or 0
-        for classIndex = 1, classCount do
-            local ok, className, classFile, classID = pcall(GetClassInfo, classIndex)
+        -- Forever has gaps in its class IDs: it has nine classes, including Druid (11).
+        local lastClassID = classCount > 0 and math.max(classCount, MAX_KNOWN_CLASS_ID) or 0
+        local seen = {}
+        for candidateID = 1, lastClassID do
+            local ok, className, classFile, classID = pcall(GetClassInfo, candidateID)
             classID = tonumber(classID) or 0
-            if ok and classID > 0 and type(className) == "string" and className ~= "" then
+            if ok and classID > 0 and not seen[classID] and type(className) == "string" and className ~= "" then
+                seen[classID] = true
                 options[#options + 1] = {
                     classID = classID,
                     className = className,
                     classFile = classFile,
                 }
+                if #options - 1 == classCount then
+                    return options
+                end
             end
         end
         if #options > 1 then
@@ -351,12 +359,10 @@ function NS.OptionsState:GetClassOptionList(owner)
         end
     end
 
-    -- Documented 12.x fallback: class IDs are stable (1..13), and invalid
-    -- entries return nil. This keeps the class dropdown usable if the legacy
-    -- index-based globals are not present on a client branch.
+    -- Keep the dropdown usable on clients that only expose the namespaced API.
     local creatureInfo = rawget(_G, "C_CreatureInfo")
     if type(creatureInfo) == "table" and type(creatureInfo.GetClassInfo) == "function" then
-        for classID = 1, 13 do
+        for classID = 1, MAX_KNOWN_CLASS_ID do
             local ok, info = pcall(creatureInfo.GetClassInfo, classID)
             if ok and type(info) == "table"
                 and tonumber(info.classID) == classID

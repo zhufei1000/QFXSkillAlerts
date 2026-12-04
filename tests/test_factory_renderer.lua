@@ -62,6 +62,17 @@ RAID_CLASS_COLORS = setmetatable({}, {__index = function() return {r=1,g=1,b=1} 
 GameTooltip_Hide = function() GameTooltip:Hide() end
 GetBuildInfo = function() return client == "forever" and "1.60.1" or "12.1.5", "review", "", client == "forever" and 16001 or 120105 end
 if client == "forever" then
+    local getClassInfo = GetClassInfo
+    function GetNumClasses() return 9 end
+    function GetClassInfo(id)
+        if id == 11 then return "Druid", "DRUID", id end
+        if id == 6 or id >= 10 then return nil end
+        return getClassInfo(id)
+    end
+    C_CreatureInfo.GetClassInfo = function(id)
+        local name, token, classID = GetClassInfo(id)
+        if name then return {className = name, classFile = token, classID = classID} end
+    end
     GetSpecialization, GetSpecializationInfo = nil, nil
     C_SpecializationInfo.GetSpecialization = function() return 1 end
     C_SpecializationInfo.GetSpecializationInfo = function() return 1482, "Mage" end
@@ -246,6 +257,21 @@ NS.AceOptions:GetState().entryType = "cooldown"
 NS.UI.EditorFrame:PushToWidgets()
 if client == "forever" then
     assert(NS.Core.Compat:IsForever(), "The Forever scenario must load the actual compatibility layer")
+    local classPicker = editor.widgets.scopeClassDrop
+    local classItems = classPicker.qfxsaItems
+    local classIDs = {}
+    for _, item in ipairs(classItems) do
+        classIDs[#classIDs + 1] = item.value
+    end
+    assert(table.concat(classIDs, ",") == "0,1,2,3,4,5,7,8,9,11",
+        "The Forever class dropdown must include Druid (11) and skip unavailable class IDs")
+    assert(classItems[#classItems].searchText == "Druid", "The Druid option must use the client class name")
+    W:SetMultiDropdownValues(classPicker, { [0] = true })
+    classPicker:qfxsaPick(11)
+    NS.UI.EditorFrame:PullFromWidgets()
+    assert(NS.AceOptions:GetState().alertClassIDs[11], "Selecting Druid must set the alert's class scope")
+    NS.UI.EditorFrame:PushToWidgets()
+    assert(W:GetMultiDropdownValues(classPicker)[11], "Refreshing the editor must keep Druid selected")
     assert(#NS.OptionsState:GetSpecOptionList(NS.AceOptions, 8) == 2,
         "Forever must expose all-specs plus its real class specialization")
     NS.AceOptions:GetState().checkTalent = true
