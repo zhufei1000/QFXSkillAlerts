@@ -1,10 +1,10 @@
-## Interface: 120005, 120007, 120100, 120105, 16001
+## Interface: 120005, 120007, 120100, 120105, 120107, 16001
 ## AllowLoadGameType: standard, camelot
 ## ExcludeLoadGameType: classic
 ## Title: QFX Skill Alerts Config
 ## Notes: Load-on-demand configuration UI for QFX Skill Alerts.
 ## Author: zhufei1000
-## Version: 1.0.247
+## Version: 1.0.248
 ## Dependencies: QFXSkillAlerts
 ## X-Curse-Project-ID: 1524594
 ## LoadOnDemand: 1
