@@ -173,6 +173,16 @@ function Builder:EnsureFrame(owner)
         })
     end
 
+    local animations = NS.UI.Animations
+    animations:BindWindow(frame)
+    animations:BindHover(addBtn, "prism")
+    animations:BindHover(addGroupBtn, "amethyst")
+    animations:BindHover(editBtn, "eclipse")
+    animations:BindHover(deleteBtn, "amethyst")
+    animations:BindHover(refreshBtn, "reload")
+    animations:BindHover(importBtn, "tide")
+    animations:BindHover(exportAllBtn, "settings")
+
     owner.frame = frame
     owner.chrome = chrome
     owner.headerTitle = chrome.title

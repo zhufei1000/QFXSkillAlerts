@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.249
+
+- Add six hover effects to the settings toolbar. Effects pause while dragging the window and stop when the pointer leaves or the window closes.
+- Update the embedded QFXWidgets library to match QFX Addon Manager. The settings window also works independently.
+
 ## 1.0.248
 
 - Add support for World of Warcraft Retail 12.1.7 (interface 120107).

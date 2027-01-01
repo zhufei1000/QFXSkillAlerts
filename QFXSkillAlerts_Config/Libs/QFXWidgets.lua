@@ -64,6 +64,7 @@ CFG TYPES (DualRow left/right slot)
       -- optional cfg.getCornerText() / cornerColor draws a bottom-right status label
   W:SpeechBubble(anchor, { width = 236 })
       -- factory callout above a button; SetText(text), Show(), Hide()
+      -- optional build(bubble) provides the artwork, sizing and SetText method
   W:StatusTicker(parent, { items = function, width, height, speed, stateTexts })
       -- compact measured statuses; native right-to-left loop, hover pause
   { type = "slider", text, min, max, step, getValue, setValue, tooltip,
@@ -94,6 +95,9 @@ CFG TYPES (DualRow left/right slot)
 EXTRA CONTROLS
   W:ResetRows(parent)   optional: restart the zebra stripes at a page start
                         (SectionHeader also resets them automatically).
+  W.EmptyCell           pass as rightCfg to W:DualRow to keep a lone control
+                        in the left half-column and leave the right half empty
+                        (odd row in a two-column grid); truthy on older copies too
   W:CheckboxDropdown(parent, width, frameLevel, items, getFn, setFn, opts)
       items = { { key, label, tooltip }, ... }; getFn(key) -> bool;
       setFn(key, value). Returns dropdownButton, refreshFn.
@@ -254,6 +258,15 @@ end
 
 -- AddonButtons is the project's middle-column factory: every tile uses power.
 -- Ordinary settings rows keep the existing rectangular toggle renderer.
+local function FallbackIcon()
+    local W = rawget(_G, "QFXWidgets")
+    if W and W.DefaultAddonIcon then return W.DefaultAddonIcon end
+    if C_AddOns and C_AddOns.DoesAddOnExist and C_AddOns.DoesAddOnExist("QFXAddonManager") then
+        return [[Interface\AddOns\QFXAddonManager\Media\addon-question-mark.blp]]
+    end
+    return [[Interface\Icons\INV_Misc_Gear_01]]
+end
+
 local function ApplyIconMetadata(texture, data)
     -- SetAtlas owns its atlas-sheet coordinates. Reset pooled state BEFORE
     -- applying the atlas; resetting to 0..1 afterward samples the entire sheet.
@@ -261,7 +274,7 @@ local function ApplyIconMetadata(texture, data)
     local applied = false
     if data.atlas and texture.SetAtlas then applied = pcall(texture.SetAtlas, texture, data.atlas, false) end
     if not applied then
-        texture:SetTexture(data.texture or "Interface\\Icons\\INV_Misc_QuestionMark", "CLAMP", "CLAMP", "TRILINEAR")
+        texture:SetTexture(data.texture or FallbackIcon(), "CLAMP", "CLAMP", "TRILINEAR")
         if data.coords then texture:SetTexCoord(data.coords[1], data.coords[2], data.coords[3], data.coords[4]) end
     end
     texture:SetVertexColor(1, 1, 1, 1)
@@ -270,7 +283,7 @@ end
 
 local function InstallAddonToggle(W)
     local previousRevision = tonumber(W.ADDON_TOGGLE_REVISION) or 0
-    if previousRevision >= 19
+    if previousRevision >= 20
         and W.MIDDLE_POWER_ONLY
         and type(W.AddonButtons) == "function"
         and type(W.SetDefaultAddonIcon) == "function"
@@ -487,7 +500,6 @@ local function InstallAddonToggle(W)
         local function Hover(value)
             hovering = value
             if region._setAddonHover then region._setAddonHover(value) end
-            Render()
         end
         button:SetScript("OnEnter", function(self) Hover(true); ShowTooltip(self) end)
         button:SetScript("OnLeave", function() Hover(false); GameTooltip:Hide() end)
@@ -520,7 +532,7 @@ local function InstallAddonToggle(W)
     W.Theme.navRowH = W.Theme.navRowH or 30
     W.Theme.addonTileGap = W.Theme.addonTileGap or 4
     W.Theme.addonTileColumnGap = W.Theme.addonTileColumnGap or 8
-    W.ADDON_TOGGLE_REVISION = 19
+    W.ADDON_TOGGLE_REVISION = 20
     W.MIDDLE_POWER_ONLY = true
     W.EnsureAddonToggle = InstallAddonToggle
     function W:SetAddonPowerTexture(path)
@@ -573,6 +585,13 @@ local function InstallAddonToggle(W)
             border:EnableMouse(false)
             region._border = border
             local hover = false
+            local grayColor, grayEdge = { 0, 0, 0, 1 }, { 0, 0, 0, 1 }
+            local function Gray(c, out, loaded, selected)
+                if loaded or selected then return c end
+                local gray = c[1] * 0.2126 + c[2] * 0.7152 + c[3] * 0.0722
+                out[1], out[2], out[3], out[4] = gray, gray, gray, c[4] or 1
+                return out
+            end
             local function Paint()
                 local selected = cfg.isSelected and cfg.isSelected()
                 local loaded = not cfg.getLoaded or cfg.getLoaded() and true or false
@@ -580,12 +599,7 @@ local function InstallAddonToggle(W)
                 local color = selected and (S.closeBgHi or S.selectedFill or S.accent)
                     or (hover and S.addonTileHover or S.controlBg)
                 local edge = selected and (S.warmAccent or S.borderHi or S.border) or (hover and S.borderHi or S.border)
-                local function Gray(c)
-                    if loaded or selected then return c end
-                    local gray = c[1] * 0.2126 + c[2] * 0.7152 + c[3] * 0.0722
-                    return { gray, gray, gray, c[4] or 1 }
-                end
-                color, edge = Gray(color), Gray(edge)
+                color, edge = Gray(color, grayColor, loaded, selected), Gray(edge, grayEdge, loaded, selected)
                 if cfg.motion and self.AnimateColor then
                     self:AnimateColor(bg, color, "surface", region)
                     self:AnimateColor(border, edge, "border", region)
@@ -722,7 +736,7 @@ local function InstallAddonToggle(W)
         end
         frame._leftRegion, frame._rightRegion = Build(leftCfg), Build(rightCfg)
         local layingOut = false
-        local function Layout()
+        local function Layout(refreshRegions)
             if layingOut then return end
             layingOut = true
             local width = math.max(1, (frame:GetWidth() - (columns == 2 and gap or 0)) / columns)
@@ -757,15 +771,25 @@ local function InstallAddonToggle(W)
                 region:SetSize(width, height)
                 region:ClearAllPoints()
                 region:SetPoint(i == 1 and "TOPLEFT" or "TOPRIGHT", frame, i == 1 and "TOPLEFT" or "TOPRIGHT", 0, 0)
-                region._addonRefresh()
+                if refreshRegions ~= false then region._addonRefresh() end
             end
             layingOut = false
         end
-        frame:SetScript("OnSizeChanged", Layout)
-        frame:SetScript("OnShow", Layout)
-        frame._layout = Layout
-        function frame:SetColumns(value) columns = value == 1 and 1 or 2; Layout() end
-        Layout()
+        frame:SetScript("OnSizeChanged", function() Layout(true) end)
+        frame:SetScript("OnShow", function() Layout(true) end)
+        frame._layout = function() Layout(true) end
+        -- Geometry-only pass for virtual list reuse: the caller immediately
+        -- executes its single scoped W:Refresh for these regions afterwards.
+        frame._arrange = function() Layout(false) end
+        frame._columns = columns
+        function frame:SetColumns(value)
+            value = value == 1 and 1 or 2
+            if value == columns then return end
+            columns = value
+            frame._columns = columns
+            Layout(true)
+        end
+        Layout(true)
         return frame, height
     end
 end
@@ -946,12 +970,15 @@ local function InstallMotion(W)
         local height = page.frame:GetHeight()
         local rowH, index = opts.rowH or 64, 0
         for i = 1, api:GetCount() do
-            local row = api:GetRow(i)
-            local top = (i - 1) * rowH
-            if top < offset + height and top + rowH > offset then
-                self:AnimateEntrance(row._settings or row, { duration = 0.22,
-                    distance = 8, delay = index * 0.025 })
-                index = index + 1
+            local top = api.GetRowTop and api.GetRowTop(i) or (i - 1) * rowH
+            local heightForRow = api.GetRowHeight and api.GetRowHeight(i) or rowH
+            if top < offset + height and top + heightForRow > offset then
+                local row = api.GetRowForReveal and api:GetRowForReveal(i) or api:GetRow(i)
+                if row then
+                    self:AnimateEntrance(row._settings or row, { duration = 0.22,
+                        distance = 8, delay = index * 0.025 })
+                    index = index + 1
+                end
             end
         end
     end
@@ -1168,16 +1195,22 @@ end
 
 -- Additive callout capability also works when an embedded singleton loaded first.
 local function InstallSpeechBubble(W)
-    if W.SpeechBubble then return end
+    if W.SpeechBubble and (tonumber(W.SPEECH_BUBBLE_REVISION) or 0) >= 2 then return end
     function W:SpeechBubble(anchor, opts)
         opts = opts or {}
         local T, S = self.Theme, self:Tokens()
         local bubble = CreateFrame("Frame", nil, anchor)
         bubble:SetSize(opts.width or 236, 1)
-        bubble:SetPoint("BOTTOM", anchor, "TOP", 0, 10)
+        bubble:SetPoint("BOTTOM", anchor, "TOP", 0, opts.gap or 10)
         bubble:SetFrameStrata("TOOLTIP")
         bubble:SetClampedToScreen(true)
         bubble:EnableMouse(false)
+        anchor:HookScript("OnHide", function() bubble:Hide() end)
+        bubble:Hide()
+        if opts.build then
+            opts.build(bubble)
+            return bubble
+        end
         self:SkinFrame(bubble, { border = S.warmAccent })
         local tailBorder = self.Surface(bubble, "BACKGROUND", 0, S.warmAccent)
         tailBorder:SetSize(10, 10)
@@ -1194,10 +1227,9 @@ local function InstallSpeechBubble(W)
             note:SetHeight(height)
             self:SetHeight(height + T.pad * 2)
         end
-        anchor:HookScript("OnHide", function() bubble:Hide() end)
-        bubble:Hide()
         return bubble
     end
+    W.SPEECH_BUBBLE_REVISION = 2
 end
 
 -- Native translation keeps the ticker on the factory motion policy without
@@ -1233,7 +1265,8 @@ local function InstallStatusTicker(W)
         group:SetLooping("REPEAT")
         local translation = group:CreateAnimation("Translation")
         viewport.track, viewport.group, viewport.translation = track, group, translation
-        viewport.rows, viewport.pool = {}, {}
+        viewport.rows, viewport.pool, viewport._signature = {}, {}, {}
+        local renderGeneration = 0
         local function Place(x)
             track:ClearAllPoints()
             track:SetPoint("TOPLEFT", viewport, "TOPLEFT", x, 0)
@@ -1263,24 +1296,45 @@ local function InstallStatusTicker(W)
             row._label:SetPoint("LEFT", row, "LEFT", 0, 0)
             return row
         end
+        local stateTexts, stateValueWidth = opts.stateTexts, nil
+        local function MeasureValue(row, value)
+            if stateTexts then
+                if stateValueWidth == nil then
+                    local width = 0
+                    for index = 1, #stateTexts do
+                        row._value:SetText(stateTexts[index])
+                        width = math.max(width, row._value:GetStringWidth())
+                    end
+                    stateValueWidth = width
+                end
+                return stateValueWidth
+            end
+            if row._tickerValueText ~= value or row._tickerValueWidth == nil then
+                row._value:SetText(value)
+                row._tickerValueText, row._tickerValueWidth = value, row._value:GetStringWidth()
+            end
+            return row._tickerValueWidth
+        end
         function viewport:Refresh()
             local items, S = Read(opts.items) or {}, W:Tokens()
-            local rows, x, signature = {}, 0, {}
+            local rows, signature = self.rows, self._signature
+            local previousRows, previousSignature, itemCount = #rows, #signature, #items
+            local x = 0
             local gap = opts.gap or T.sidePad * 2
+            renderGeneration = renderGeneration + 1
             for index, cfg in ipairs(items) do
                 local key = cfg.key or index
                 local row = self.pool[key]
                 if not row then row = NewRow(); self.pool[key] = row end
-                rows[#rows + 1], row.key = row, key
+                rows[index], row.key, row._tickerVisible = row, key, renderGeneration
                 local label, value = tostring(Read(cfg.label) or ""), tostring(Read(cfg.getText) or "")
-                row._label:SetText(label)
-                row._label:SetTextColor(S.textMuted[1], S.textMuted[2], S.textMuted[3], S.textMuted[4] or 1)
-                local labelWidth = row._label:GetStringWidth()
-                local valueWidth = 0
-                for _, text in ipairs(opts.stateTexts or { value }) do
-                    row._value:SetText(text)
-                    valueWidth = math.max(valueWidth, row._value:GetStringWidth())
+                if row._tickerLabelText ~= label or row._tickerLabelWidth == nil then
+                    row._label:SetText(label)
+                    row._tickerLabelText, row._tickerLabelWidth = label, row._label:GetStringWidth()
                 end
+                row._label:SetTextColor(S.textMuted[1], S.textMuted[2], S.textMuted[3], S.textMuted[4] or 1)
+                local labelWidth = row._tickerLabelWidth
+                local valueWidth = MeasureValue(row, value)
                 row._value:SetText(value)
                 local c = Read(cfg.color) or S.text
                 row._value:SetTextColor(c[1], c[2], c[3], c[4] or 1)
@@ -1291,16 +1345,16 @@ local function InstallStatusTicker(W)
                 row._value:ClearAllPoints()
                 row._value:SetPoint("LEFT", row, "LEFT", labelWidth + T.labelGap, 0)
                 row:Show()
-                signature[#signature + 1] = tostring(key) .. ":" .. tostring(width)
+                signature[index] = tostring(key) .. ":" .. tostring(width)
                 x = x + width + gap
             end
-            local visible = {}
-            for _, row in ipairs(rows) do visible[row] = true end
-            for _, row in pairs(self.pool) do if not visible[row] then row:Hide() end end
+            for index = previousRows, itemCount + 1, -1 do rows[index] = nil end
+            for index = previousSignature, itemCount + 1, -1 do signature[index] = nil end
+            for _, row in pairs(self.pool) do if row._tickerVisible ~= renderGeneration then row:Hide() end end
             self.rows = rows
-            self.trackWidth = math.max(1, x - (#rows > 0 and gap or 0))
+            self.trackWidth = math.max(1, x - (itemCount > 0 and gap or 0))
             track:SetSize(self.trackWidth, self:GetHeight())
-            local layout = table.concat(signature, "|") .. ":" .. tostring(self:GetWidth())
+            local layout = table.concat(signature, "|", 1, itemCount) .. ":" .. tostring(self:GetWidth())
             if self.layout ~= layout then
                 self.layout = layout
                 self:StopTicker()
@@ -2722,10 +2776,16 @@ local function InstallVariableListRows(W)
             end
             local offset, height, visible = page:GetOffset(), page.frame:GetHeight(), 0
             for index = 1, api:GetCount() do
-                local row, top = api:GetRow(index), api:GetRowTop(index)
-                if top < offset + height and top + api:GetRowHeight(index) > offset then
-                    self:AnimateEntrance(row._settings or row, { duration = 0.22, distance = 8, delay = visible * 0.025 })
-                    visible = visible + 1
+                local top = api:GetRowTop(index)
+                local rowHeight = api.GetRowHeight and api:GetRowHeight(index) or opts.rowH or 24
+                if top < offset + height and top + rowHeight > offset then
+                    -- Ask for the row only after it is known to be visible: a
+                    -- virtual list must not materialize every offscreen row.
+                    local row = api.GetRowForReveal and api:GetRowForReveal(index) or api:GetRow(index)
+                    if row then
+                        self:AnimateEntrance(row._settings or row, { duration = 0.22, distance = 8, delay = visible * 0.025 })
+                        visible = visible + 1
+                    end
                 end
             end
         end
@@ -2734,7 +2794,8 @@ local function InstallVariableListRows(W)
 end
 
 local function InstallCheckGridAtlas(W)
-    if (tonumber(W.CHECKGRID_ATLAS_REVISION) or 0) >= 1 or type(W.CheckGrid) ~= "function" then return end
+    if ((tonumber(W.CHECKGRID_ATLAS_REVISION) or 0) >= 1 and W.CHECKGRID_SAFE_FALLBACK_REVISION == 1)
+        or type(W.CheckGrid) ~= "function" then return end
     local checkGrid = W.CheckGrid
     function W:CheckGrid(parent, y, columns, entries, opts)
         local hasAtlas = false
@@ -2744,7 +2805,7 @@ local function InstallCheckGridAtlas(W)
         for index, entry in ipairs(entries) do
             local copy = {}
             for key, value in pairs(entry) do copy[key] = value end
-            if copy.iconAtlas and not copy.icon then copy.icon = "Interface\\Icons\\INV_Misc_QuestionMark" end
+            if copy.iconAtlas and not copy.icon then copy.icon = FallbackIcon() end
             copies[index] = copy
         end
         local grid, height = checkGrid(self, parent, y, columns, copies, opts)
@@ -2765,6 +2826,22 @@ local function InstallCheckGridAtlas(W)
         return grid, height
     end
     W.CHECKGRID_ATLAS_REVISION = 1
+    W.CHECKGRID_SAFE_FALLBACK_REVISION = 1
+end
+
+local function InstallSpellIconFallback(W)
+    if W.SPELLICON_SAFE_FALLBACK_REVISION == 1 or type(W.SpellIconItems) ~= "function" then return end
+    local spellIconItems = W.SpellIconItems
+    function W:SpellIconItems(list)
+        local items = spellIconItems(self, list)
+        for _, entry in ipairs(items) do
+            if entry.icon == 134400 or entry.icon == "Interface\\ICONS\\INV_Misc_QuestionMark" then
+                entry.icon = FallbackIcon()
+            end
+        end
+        return items
+    end
+    W.SPELLICON_SAFE_FALLBACK_REVISION = 1
 end
 
 local function InstallKeybindCapture(W)
@@ -2990,11 +3067,22 @@ local function InstallAddonWindow(W)
     W.ADDON_WINDOW_REVISION = 1
 end
 
+-- Paired-row placeholder: pass as rightCfg to DualRow so the left control
+-- keeps its left half-column and the right half stays visibly empty. It is a
+-- truthy cfg table, so older factory copies reserve the same half-width column;
+-- the DualRow below skips building an empty label for newer copies.
+local function InstallEmptyCell(W)
+    if (tonumber(W.EMPTY_CELL_REVISION) or 0) >= 1 then return end
+    W.EmptyCell = W.EmptyCell or { type = "label", text = "", _qfxEmptyCell = true }
+    W.EMPTY_CELL_REVISION = 1
+end
+
 local VERSION = 51 -- factory singleton version; additive capabilities have their own revisions
 local F = rawget(_G, "QFXWidgets")
 
 if type(F) == "table" and (tonumber(F.VERSION) or 0) >= VERSION then
     InstallAddonToggle(F) -- add the capability without replacing an existing singleton
+    InstallEmptyCell(F)
     InstallMotion(F)
     InstallDynamicReorder(F)
     InstallSpeechBubble(F)
@@ -3008,6 +3096,7 @@ if type(F) == "table" and (tonumber(F.VERSION) or 0) >= VERSION then
     InstallCloseButton(F)
     InstallVariableListRows(F)
     InstallCheckGridAtlas(F)
+    InstallSpellIconFallback(F)
     InstallKeybindCapture(F)
     InstallAddonWindow(F)
     if ns then ns.QFXWidgets = F end
@@ -3058,10 +3147,32 @@ end
 -- Refresh registry
 -------------------------------------------------------------------------------
 F._refresh = F._refresh or {}
+-- Keep _refresh as the canonical flat registration list for compatibility and
+-- unscoped Refresh(), with a per-owner index for the much hotter scoped path.
+local refreshByOwner = F._refreshByOwner
+if not refreshByOwner then
+    refreshByOwner = {}
+    F._refreshByOwner = refreshByOwner
+    for i = 1, #F._refresh do
+        local entry = F._refresh[i]
+        if entry.owner ~= nil then
+            local bucket = refreshByOwner[entry.owner]
+            if not bucket then bucket = {}; refreshByOwner[entry.owner] = bucket end
+            bucket[#bucket + 1] = entry
+        end
+    end
+end
 
 function F:RegisterRefresh(fn)
     if type(fn) ~= "function" then return end
-    self._refresh[#self._refresh + 1] = { fn = fn, owner = self._refreshScope }
+    local entry = { fn = fn, owner = self._refreshScope }
+    self._refresh[#self._refresh + 1] = entry
+    local owner = entry.owner
+    if owner ~= nil then
+        local bucket = refreshByOwner[owner]
+        if not bucket then bucket = {}; refreshByOwner[owner] = bucket end
+        bucket[#bucket + 1] = entry
+    end
 end
 
 -- Drop refresh callbacks: no argument clears everything, an owner clears only
@@ -3070,27 +3181,33 @@ function F:ClearRefreshes(owner)
     if owner == nil then
         local l = self._refresh
         for i = #l, 1, -1 do l[i] = nil end
+        for key in pairs(refreshByOwner) do refreshByOwner[key] = nil end
         return
     end
-    local out = {}
-    for i = 1, #self._refresh do
-        local e = self._refresh[i]
-        if e.owner ~= owner then out[#out + 1] = e end
+    if refreshByOwner[owner] == nil then return end
+    -- Compact the compatibility mirror in place; callers may retain its table.
+    local l, write = self._refresh, 0
+    for i = 1, #l do
+        local entry = l[i]
+        if entry.owner ~= owner then
+            write = write + 1
+            l[write] = entry
+        end
     end
-    self._refresh = out
+    for i = #l, write + 1, -1 do l[i] = nil end
+    refreshByOwner[owner] = nil
 end
 
 -- Refresh(owner): no argument refreshes every page, an owner refreshes only
 -- that page's callbacks. Errors are counted (F.lastRefreshError) instead of
 -- being silently swallowed forever.
 function F:Refresh(owner)
-    local l = self._refresh
+    local l = owner == nil and self._refresh or refreshByOwner[owner]
+    if not l then return end
     for i = 1, #l do
         local e = l[i]
-        if owner == nil or e.owner == owner then
-            local ok, err = pcall(e.fn)
-            if not ok then self.lastRefreshError = err end
-        end
+        local ok, err = pcall(e.fn)
+        if not ok then self.lastRefreshError = err end
     end
 end
 
@@ -3183,7 +3300,10 @@ end
 
 -- 12.x secret values: any comparison/size made from one must be skipped.
 local function IsSecret(v)
-    return issecretvalue and issecretvalue(v) and true or false
+    local check = rawget(_G, "issecretvalue")
+    if type(check) ~= "function" then return false end
+    local ok, secret = pcall(check, v)
+    return ok and secret == true
 end
 F.IsSecret = IsSecret
 
@@ -5761,6 +5881,7 @@ function F:DualRow(parent, y, leftCfg, rightCfg)
     frame:SetSize(totalW, h)
     frame:SetPoint("TOPLEFT", parent, "TOPLEFT", T.pad, y)
 
+    local rightEmpty = type(rightCfg) == "table" and rightCfg._qfxEmptyCell == true
     local halfW = floor(totalW / 2)
     local leftRegion = CreateFrame("Frame", nil, frame)
     leftRegion:SetSize(rightCfg and halfW or totalW, h)
@@ -5774,7 +5895,7 @@ function F:DualRow(parent, y, leftCfg, rightCfg)
     RowBg(frame, parent, self)
     local skin = self.Skin
     BuildSlot(self, skin, leftRegion, leftCfg)
-    BuildSlot(self, skin, rightRegion, rightCfg)
+    if not rightEmpty then BuildSlot(self, skin, rightRegion, rightCfg) end
 
     if rightCfg then
         local div = NoSnap(frame:CreateTexture(nil, "ARTWORK"))
@@ -6020,12 +6141,20 @@ function F:TabPanel(parent, y, opts)
         local rec = subStrips[tab.key]
         if rec then return rec end
         rec = {}
-        rec.strip, rec.height = self:Tabs(frame, -(mainStripH + 4), tab.subtabs, function()
+        -- A later main-tab switch creates this strip after the page build has
+        -- ended. Keep the page owner so BeginPage(pageOwner) can clear its
+        -- refresh callback on rebuild instead of leaking an unscoped closure.
+        local previousScope = self._refreshScope
+        self._refreshScope = pageOwner
+        local ok, strip, height = pcall(self.Tabs, self, frame, -(mainStripH + 4), tab.subtabs, function()
             return (opts.getSubActive and opts.getSubActive(tab.key)) or activeSub[tab.key]
         end, function(subKey)
             Show(tab.key, subKey)
             if opts.onSubSelect then opts.onSubSelect(tab.key, subKey) end
         end, opts.subTabOpts)
+        self._refreshScope = previousScope
+        if not ok then error(strip, 0) end
+        rec.strip, rec.height = strip, height
         rec.strip:Hide()
         subStrips[tab.key] = rec
         return rec
@@ -7409,7 +7538,7 @@ function F:SpellIconItems(list)
         local label = type(e) == "table" and (e.label or tostring(id)) or tostring(id)
         local icon = (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id))
             or (GetSpellTexture and GetSpellTexture(id))
-            or "Interface\\ICONS\\INV_Misc_QuestionMark"
+            or FallbackIcon()
         out[i] = { key = id, label = label, icon = icon }
     end
     return out
@@ -7733,6 +7862,7 @@ end
 
 -- Install after all shared drawing, token and refresh helpers are available.
 InstallAddonToggle(F)
+InstallEmptyCell(F)
 
 InstallMotion(F)
 InstallSpeechBubble(F)
@@ -7754,6 +7884,7 @@ InstallCloseButton(F)
 InstallVariableListRows(F)
 
 InstallCheckGridAtlas(F)
+InstallSpellIconFallback(F)
 
 InstallKeybindCapture(F)
 

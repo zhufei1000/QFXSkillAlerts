@@ -166,9 +166,48 @@ contactOwner:OpenExportDialog("Export", "Original export data")
 assert(contactOwner.importExportDialog.desc:GetText() == NS.L("EXPORT_DESC"), "Export guidance must reset after copying contacts")
 contactOwner.importExportDialog:Hide()
 contactFrame:Show()
+local motion = assert(NS.UI.Animations)
+do
+    local button = contactOwner.refreshBtn
+    local function Enter() button:GetScript("OnEnter")(button) end
+    Enter()
+    local effect = assert(motion:GetButtonEffect(button))
+    assert(effect.group:IsPlaying() and effect.flip.duration == 0.96)
+    assert(effect.texture:GetTexture() == [[Interface\AddOns\QFXSkillAlerts_Config\Media\motion-reload.blp]])
+    assert(effect.flip.rows == 8 and effect.flip.columns == 8 and effect.flip.flipFrames == 64)
+    contactFrame:GetScript("OnDragStart")(contactFrame)
+    assert(not effect.group:IsPlaying())
+    contactFrame:GetScript("OnDragStop")(contactFrame)
+    assert(effect.group:IsPlaying())
+    button:GetScript("OnLeave")(button)
+    assert(not motion:GetButtonEffect(button) and not effect.group:IsPlaying())
+    Enter()
+    assert(motion:GetButtonEffect(button) == effect, "Reuse the original overlay on hover")
+    button:Disable()
+    assert(not motion:GetButtonEffect(button))
+    Enter()
+    assert(not motion:GetButtonEffect(button), "Disabled buttons must stay dim")
+    button:Enable()
+    Enter()
+    local sample = CreateFrame("Button", nil, contactFrame)
+    for _, preset in ipairs({"reload", "settings", "prism", "eclipse", "amethyst", "tide"}) do
+        for _, shape in ipairs({{"wide", 108, 24}, {"compact", 68, 32}, {"square", 48, 48}, {"circle", 48, 48}}) do
+            sample:SetSize(shape[2], shape[3])
+            local fx = assert(motion:SetButton(sample, preset, true, shape[1]))
+            local suffix = shape[1] == "wide" and "" or "-" .. shape[1]
+            local file = "motion-" .. preset .. suffix .. ".blp"
+            assert(fx.texture:GetTexture() == [[Interface\AddOns\QFXSkillAlerts_Config\Media\]] .. file)
+            local sheet = assert(io.open(sourcePath("QFXSkillAlerts_Config/Media/" .. file), "rb"))
+            assert(sheet:read(4) == "BLP2")
+            sheet:close()
+        end
+        motion:SetButton(sample, preset, false)
+    end
+end
 contactOwner.contactButtons.qq:Click()
 local hiddenCopy = contactOwner.chrome.copyDialog
 contactFrame:Hide()
+assert(not motion:GetButtonEffect(contactOwner.refreshBtn), "Window close must clear hover effects")
 assert(not hiddenCopy:IsShown(), "Closing the host must close its copy dialog")
 for _, locale in ipairs({"enUS", "zhCN", "zhTW"}) do
     NS.SetLanguageMode(locale)
